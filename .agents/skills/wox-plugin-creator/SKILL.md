@@ -1,234 +1,119 @@
 ---
 name: wox-plugin-creator
-description: Create, scaffold, implement, design logos for, and package Wox plugins (nodejs, python, singlefile-python, singlefile-nodejs). Use for plugin metadata, settings, i18n, APIs, refinements, hotkeys, structured queries, Plugin Tools, and local packaging. For official store submission or listing checks, prefer wox-plugin-submit2store.
+description: Create, scaffold, implement, design logos and Action Panel icons for, and package Wox plugins (wasm [Rust, default recommended], nodejs, python, singlefile-python, singlefile-nodejs). Use for plugin metadata, settings, i18n, APIs, refinements, hotkeys, structured queries, cross-plugin result actions, homepage widgets, Plugin Tools, permissions, lifecycle, and local packaging. For official store submission or listing checks, prefer wox-plugin-submit2store.
 ---
 
 # Wox Plugin Creator
 
 ## Quick Start
 
-- Scaffold a Node.js plugin (clones template repo):
-  - `python3 scripts/scaffold_wox_plugin.py --type nodejs --output-dir ./MyPlugin --name "My Plugin" --trigger-keywords my`
-- Scaffold a Python plugin (clones template repo):
-  - `python3 scripts/scaffold_wox_plugin.py --type python --output-dir ./MyPlugin --name "My Plugin" --trigger-keywords my`
-- Scaffold a single-file SDK plugin (uses local templates; plugin-id auto-generated; writes **one** file into the live user plugin directory so a running Wox instance can load it immediately). Omit `--output-dir`; default is `~/.wox/wox-user/plugins/single-file/` (Windows: `%USERPROFILE%\.wox\wox-user\plugins\single-file\`):
-  - Auto-detect this machine: `python3 scripts/scaffold_wox_plugin.py --type singlefile --name "Weather" --trigger-keywords weather`
-  - Explicit Node.js: `python3 scripts/scaffold_wox_plugin.py --type singlefile-nodejs --name "Weather" --trigger-keywords weather`
-  - Explicit Python: `python3 scripts/scaffold_wox_plugin.py --type singlefile-python --name "Weather" --trigger-keywords weather`
+Check the local environment first:
 
-## Toolbar status and Toast notifications
+```bash
+python3 scripts/detect_local_runtime.py --json
+```
 
-Choose the API by lifetime and scope:
+Scaffold a plugin:
 
-- `ShowToolbarMsg` / `show_toolbar_msg` displays immediate status in the current
-  launcher toolbar. It is available while the plugin owns the current context:
-  a trigger-keyword query, a query scoped to this one plugin, or a global query
-  while one of this plugin's results is selected. The same selected-result
-  rule applies to ownerless selection and multi-plugin scoped queries. This includes plugins whose
-  only trigger keyword is `*`. For global results, use `OnEnterPluginQuery` /
-  `on_enter_plugin_query` and its callback context to publish the status once
-  a result is selected; the initial global `query` runs before selection.
-  Result actions also receive the selected result's context.
-- A toolbar message has no automatic timeout. Updating it does not close it.
-  When the status is no longer needed while the plugin context is still active,
-  the plugin must explicitly call `ClearToolbarMsg(ctx, id)` /
-  `clear_toolbar_msg(ctx, id)` with the message ID. Otherwise, Wox automatically
-  clears it when the user leaves the plugin context. In a global or other
-  ownerless query, selecting another plugin or having no selected result leaves
-  that context; switching between results from the same plugin keeps the message.
-  Preserve the original
-  session and query context for asynchronous updates. If the user leaves a plugin
-  and later returns to it in the same query, an earlier callback can still update
-  the toolbar; name the relevant object in messages about a particular item.
-- `ShowToastMsg` / `show_toast_msg` displays an independent global notification
-  and does not require an active plugin context. Use it for one-off events and
-  optional notification actions. The legacy `Notify` / `notify` API is
-  deprecated and also displays a Toast.
+- **WASM (Rust — default recommended for all new plugins)**:
+  `python3 scripts/scaffold_wox_plugin.py --type wasm --output-dir ./MyPlugin --name "My Plugin" --trigger-keywords my`
+- **Node.js package** (clones template repo):
+  `python3 scripts/scaffold_wox_plugin.py --type nodejs --output-dir ./MyPlugin --name "My Plugin" --trigger-keywords my`
+- **Python package** (clones template repo):
+  `python3 scripts/scaffold_wox_plugin.py --type python --output-dir ./MyPlugin --name "My Plugin" --trigger-keywords my`
+- **Single-file SDK** (writes one file to `~/.wox/wox-user/plugins/single-file/`, auto-reloaded by Wox):
+  - Auto-detect: `python3 scripts/scaffold_wox_plugin.py --type singlefile --name "Weather" --trigger-keywords weather`
+  - Explicit: `--type singlefile-nodejs` or `--type singlefile-python`
 
-## Choose a plugin type
+## Choose a runtime
 
-- **Single-file SDK plugin**: one `.py` or CommonJS `.js` file with full Public API, loaded into the existing Python/Node runtime host. No extra process per query. Create and edit **only** `~/.wox/wox-user/plugins/single-file/Wox.Plugin.<Name>.js` (or `.py`); Wox watches that directory and reloads on save. Requires Wox 2.4.2+; header `MinWoxVersion` must be `"2.4.2"`.
-- **SDK plugin (`.wox`)**: multi-file package with dependencies, resources, TypeScript, and `plugin.json`.
+**Default to WASM (Rust) for all new plugins — including personal-use plugins — whenever the features fit inside Wox's sandbox APIs.** See [runtime_capabilities.md](references/runtime_capabilities.md) for the full capability matrix and WASM advantages (and https://www.woxlauncher.com/blog/wasm-plugins.html).
 
-Node.js first version must stay CommonJS (`module.exports.plugin`) and must not import `@wox-launcher/wox-plugin`.
+- **Active vs alternate Rust toolchain**: `detect_local_runtime.py --json` reports `wasm` (active PATH), `wasm_in_alternate_toolchain`, `wasm_toolchain_bin`, `rust`, `nodejs`, `python`, `script_runtime`, and `preferred_available_runtime` (best already-usable runtime on this machine).
+  - If `wasm_in_alternate_toolchain: true`, prepend `wasm_toolchain_bin` (e.g. `~/.cargo/bin`) to `PATH` when building instead of reinstalling Rust.
+  - If `rust` is installed without `wasm32-wasip1`, run `rustup target add wasm32-wasip1` and use WASM.
+  - If Rust is absent, recommend installing Rust + `wasm32-wasip1` first; fall back only if the user declines.
+- **When to use non-WASM (`singlefile-*`, `nodejs`, `python`)**:
+  1. Required features exceed the WASM sandbox (local CLI/subprocesses, arbitrary unapproved host paths, OS-native automation, or heavyweight npm/pip packages with no lightweight Rust/WASM equivalent).
+  2. The user explicitly requests Node.js, Python, or a single-file `.js`/`.py` plugin (or declines installing Rust when absent).
+  - When a user asks for a non-WASM runtime **and the features fit inside the sandbox**, briefly share the WASM benefits from [runtime_capabilities.md](references/runtime_capabilities.md) before confirming. Honor their decision if they still prefer non-WASM.
+- **Choosing Node.js vs Python**: use `script_runtime` from `detect_local_runtime.py --json` (Node.js 20+ wins when both meet floors; Python 3.10+ otherwise; ask if neither meets the floor). Do not default to Python.
+- Single-file Node.js plugins must stay CommonJS (`module.exports.plugin`). They may use the host-injected SDK via `require("@wox-launcher/wox-plugin")` (for example, `const { createWoxView } = require("@wox-launcher/wox-plugin")`), but cannot install third-party npm packages.
 
-## Choose a runtime language
+## Core contracts
 
-Honor an explicit Python or Node.js request from the user, including a `.py` or `.js` output filename.
+### Minimum Wox versions
+- **WASM (`Runtime: "WASM"`, `Entry: "plugin.wasm"`)**: `MinWoxVersion >= "2.5.2"` (requires `wox-plugin = "0.1.12"`).
+- **Single-file SDK (`.js`/`.py`)**: `MinWoxVersion >= "2.4.2"`.
+- Raise `MinWoxVersion` to the minimum version required by any newer API the plugin uses. `scripts/scaffold_wox_plugin.py` enforces these floors and rejects lower values.
 
-When the user does not specify a language, detect this machine before scaffolding. Do not default to Python.
+### Query budgets and cancellation
+- Global `*` queries get 1.5s; directed plugin queries get 5s (extendable to 15s via non-empty `PushResults` / `push_results`).
+- For long CPU work in Rust/WASM, poll `ctx.is_canceled()` between short batches and return `Ok(QueryResponse::default())` when canceled. [Rust cancellation example](references/sdk_rust_wasm.md#cooperative-query-cancellation)
+- Read [query_lifecycle.md](references/query_lifecycle.md) before adding remote lookups, streaming, or background jobs.
 
-1. Run `python3 scripts/detect_local_runtime.py` (use `python` if `python3` is missing). It prints `nodejs`, `python`, or `none`.
-2. If that script cannot run, check the floors yourself: `node --version` for Node.js 20+, and `python3 --version` for Python 3.10+. On Windows also try `py -3 --version` and `python --version`.
-3. Decision:
-   - Only one runtime meets the floor → use that runtime
-   - Both meet the floor → use Node.js
-   - Neither meets the floor → ask the user which language they want
-4. Map the choice to `--type`: `singlefile-nodejs` / `singlefile-python`, or `nodejs` / `python`. `--type singlefile` applies the same detection inside the scaffold.
+### Toolbar status and Toast notifications
+- `ShowToolbarMsg` / `show_toolbar_msg` shows status while the plugin owns the active context (trigger query, single-plugin scope, or selected global result via `OnEnterPluginQuery` / `on_enter_plugin_query`). Auto-clears after 10s unless `IsPersist: true` / `is_persist=True` (then call `ClearToolbarMsg` / `clear_toolbar_msg`).
+- `ShowToastMsg` / `show_toast_msg` shows an independent global notification without requiring an active plugin context.
+
+### IdentityKey and Result Restoration
+- Every durable, actionable result must set a stable business `IdentityKey` (never the visible title, translation, query text, or a random ID) and `Restore` (`Data` containing the minimal stable ID payload; `Dynamic: true` only when live refresh is needed on open; `ExcludeFromHomepage: true` to support aliases/hotkeys without appearing on Homepage).
+- Omit `IdentityKey` and `Restore` on genuinely non-restorable rows (prompts, empty/error states, one-time status).
+- Implement `restoreQueryResult` (Node.js) or `restore_query_result` (Python and Rust/WASM), returning the rebuilt result with the same `IdentityKey` and `Restore` (or `null`/`None` when permanently deleted). Do not declare `Features: "mru"` or `OnMRURestore`.
+
+### Empty results
+- For a finished single-plugin query with zero results, use optional `QueryResponse.EmptyState` with required `Title` and optional `SubTitle` (Python `empty_state=QueryEmptyState(title=..., sub_title=...)`, Rust `.with_empty_state(...)`). Both fields support `i18n:` keys. Keep refinements available and omit the state for ordinary no-match feedback. A passive message needs no placeholder result, action, or restore data.
+
+### Rows, tails, previews, and live updates
+- Keep rows compact: `Title` to scan, short `SubTitle`, and at most three `Tails`. Use native `text` tails with `TextCategory` whenever possible; use SVG `image` tails only when an icon and label must share one tag ([tails.md](references/tails.md)).
+- Update visible rows in place with `UpdateResult` / `update_result`; use `RefreshQuery` / `refresh_query` only when adding or removing rows. Do not use `ChangeQuery` to redraw results.
+- Add `Preview` only for large bodies: prefer `markdown` (or `text`/`image`), and use `webview` HTML only as a last resort. HTML previews must call `GetThemeColors` / `get_theme_colors` (Wox >= 2.4.5) and include theme colors in `cacheKey`. For live DOM updates, prefer script-mode updates ([html_preview_updates.md](references/html_preview_updates.md)).
+
+### Settings vs cache
+- User preferences, API keys, and favorites go through `GetSetting` / `SaveSetting` / `SetSetting` / `OnSettingChanged` (cloud-synced by default; set `IsPlatformSpecific: true` for local paths, executables, hotkeys, or OS-specific values; use `DisabledInPlatforms` only to disable UI on specific OSes).
+- Rebuildable data (fetched JSON, indexes, downloads, thumbnails) goes under `GetCacheFolder(ctx)` (`~/.wox/cache/plugins/<plugin-id>/`), never in the settings API (`IsLocal: true` is only for small machine-local preferences). For WASM, `db_*`, `read_cache`/`write_cache`, and `start_download` files live in this local cache directory.
+- Declare required settings in metadata `QueryRequirements` instead of returning ad hoc setup rows from `query()`.
+
+### Plugin Tools, Result Actions, and selection
+- Expose reusable operations as Plugin Tools (Wox >= 2.4.5; [plugin_tools.md](references/plugin_tools.md)) and publish typed `Payloads` for cross-plugin result actions ([result_actions.md](references/result_actions.md)).
+- **Node.js / Python / single-file SDK**: register tools and cross-plugin result actions dynamically in `init()`.
+- **WASM**: declare static `PluginTools` (`on_manifest_tool`) and `ResultActions` (`on_manifest_result_action` / `on_manifest_result_form_action`) in `plugin.json` so Core can index them while the plugin sleeps.
+- For `querySelection` plugins, return an empty list for unsupported or empty selections.
+- Give each native result action a fresh unique `Id` (prefer omitting `Id` for new SDK actions unless preserving an action across `UpdateResult`).
+
+### Refinements, hotkeys, and QueryHint
+- Return query-scoped filters/sorts in `QueryResponse.Refinements` with a non-empty `Hotkey` (prefer `Primary+Shift+<key>`). Check [refinements.md](references/refinements.md) and [hotkeys.md](references/hotkeys.md) for collisions with Wox built-ins and result actions.
+- For inline argument slots, `TriggerQueryHints`, or ordered `Suggestions`, read [query_hint.md](references/query_hint.md) and always keep legacy `Search` parsing as fallback.
 
 ## Workflow
 
-### 1) Scaffold plugin files
+When designing a new plugin, consider whether a homepage widget adds value (current state, favorites, or ongoing controls). Follow the user's explicit scope. When creating or revising a widget, read [Homepage widgets](references/homepage_widgets.md) for title sources, width-aware content, update times and verification.
 
-- Use `scripts/scaffold_wox_plugin.py` for `nodejs`, `python`, `singlefile`, `singlefile-python`, or `singlefile-nodejs`.
-- Pass `--name` and `--trigger-keywords` for every runtime. The scaffold exits without them. `--output-dir` is required for packaged SDK plugins; omit it for single-file SDK plugins so the file lands in `~/.wox/wox-user/plugins/single-file/`.
-- For Node.js and Python packages, the scaffold clones the official template repos and replaces placeholders like `{{.ID}}`, `{{.Name}}`, `{{.Description}}`, `{{.TriggerKeywordsJSON}}`, `{{.Author}}`.
-- Before starting work in a new SDK plugin project, run `make init` in the project root when the project has not been initialized yet.
-- Single-file SDK plugins are **single-file** host-loaded plugins. Prefer filenames like `Wox.Plugin.<Name>.js` or `Wox.Plugin.<Name>.py`.
-- **Single-file SDK destination**: create and implement the plugin as one file in `~/.wox/wox-user/plugins/single-file/` (Windows: `%USERPROFILE%\.wox\wox-user\plugins\single-file\`). That directory is what a running Wox instance loads; saving reloads after about 500ms, so the user can query the trigger keyword immediately. Omit `--output-dir` when using the scaffold, or write the file there directly from `assets/single_file_plugin_templates/`. Do not also create a copy under the current repository (`plugins/`, workspace root, or a new folder). Pass `--output-dir` only when the user asks for a different path.
-- Do not put companion files (`*.test.js`, README, extra modules) in the live directory. Wox loads every `.js` and `.py` there as a plugin.
-- Single-file SDK plugins must set header `MinWoxVersion` to `"2.4.2"`. The scaffold applies this default when `--min-wox-version` is omitted. Do not lower it; Wox 2.4.2 is the first release that can load this plugin type, and store/CI reject older floors.
-- For single-file SDK plugins, the scaffold copies templates from `~/.wox/ai/skills/wox-plugin-creator/assets/single_file_plugin_templates/` (or the repo `.agents/skills/wox-plugin-creator/assets/single_file_plugin_templates/` fallback).
-- Prefer standard library features; avoid third-party dependencies unless absolutely necessary. Single-file SDK plugins cannot use pip/npm packages.
-- For SDK usage and API details, read `references/sdk_nodejs.md` or `references/sdk_python.md`.
-- For plugins declaring `querySelection`, return results only for selection types and content the plugin can process. Return an empty results list for unsupported, missing, or empty selection data instead of showing usage or help rows for unrelated selections.
-- Keep a result on the row. `Title` is the name to scan. `SubTitle` is one short identity line, such as a code, place, or source. `Tails` are the few facts that must stay visible, such as a price and its change. Use at most three tail tags on one result. A fourth tag can be clipped, so part of a tag is not shown. Put any further fact in the subtitle, the copied text, or a preview. Do not add `Preview` for a quote, status, short record, or anything that fits on that row.
-- A durable result must set `IdentityKey` (Python `identity_key`, script JSON `identity_key`). Wox uses it for usage history, query pins, and MRU. The value must identify that one result and no other result from the plugin, and it must stay the same when the title, subtitle, translation, score, or query text changes. Use the item's own id, such as a path, URL, note id, command id, or record id. Do not use the visible title, a translated string, the current query, a random id, or one shared key for a whole list. The same item returned from search and from MRU restore must use the same key. `score_key` / `ScoreKey` is only the older name. Omit `IdentityKey` on a temporary result: a prompt, an empty or error state, a one-time status, or a row that exists only for the current selection or query and will not be pinned or restored.
-- Give every result action a unique `Id` (`id` in Python) across results and query invocations, including execute and form actions. Older plugin hosts cache callbacks by action ID alone, so reusing an ID such as `open` can execute another result's callback. For new SDK result actions, prefer omitting the ID and letting the host generate it; create a fresh action object for each result and query. When an explicit ID is needed, use a UUID or combine a unique query ID, result identity, and action kind. Keep the ID for the lifetime of the displayed action when using `UpdateResult` / `update_result`, especially when preserving an existing callback; use action context data for stable business identity instead. This rule concerns action IDs, not result IDs or the stable `IdentityKey` above. If a fixed ID is essential, verify the supported host versions and ensure callbacks cannot collide.
-- A text tail already has a theme-aware rounded container. Use an SVG image tail only when that tag must also contain an icon. Match the launcher metrics below, and see [Simulated tail tags](#simulated-tail-tags).
-- Refresh a visible row in place with `UpdateResult` / `update_result`. Remember the results returned by the latest `query()`. Replace that list on the next query. When a background refresh or an action changes a row that is still on screen, call `UpdateResult` with the same result `Id` and only the fields that changed (`Title`, `SubTitle`, `Icon`, `Tails`, `Actions`). The query text stays put and the list does not reload. Use `RefreshQuery` / `refresh_query` only when rows must be added or removed and `UpdateResult` cannot express that. Do not use `ChangeQuery` to redraw results.
-- Add `Preview` only for a large body that cannot fit the row: a long document, many fields, a chart, a gallery, or syntax highlighting. When a preview is required, use `markdown` for prose, lists, links, and images. Use `text` or `image` when that is the whole preview. Use `webview` HTML only after markdown cannot express it, such as syntax highlighting, folding, or an interactive layout. HTML is the last option because the webview can steal query focus, miss launcher theme colors, and hit layout bugs. There is no separate `html` preview type; HTML uses `webview` with a JSON-encoded `html` field and no local HTTP server. See the HTML preview examples in the SDK references.
-- For dynamic updates to an existing HTML WebView, prefer script-mode `UpdateResult` / `update_result` with `{"updateMode":"script","script":"..."}` instead of repeatedly replacing the full HTML. Update existing DOM nodes to preserve scrolling, text selection, and animations. This does not change the rule that HTML is the last preview option. Read [HTML preview updates](references/html_preview_updates.md) for the contract, lifecycle, safe serialization, and Python/Node.js examples.
-- Do not rasterize documents as SVG/`image` previews; those scale as pictures, cannot select text, and do not follow theme colors.
-- When HTML is required, follow the current Wox theme. Call `GetThemeColors` / `get_theme_colors` (Wox >= 2.4.5) when building the HTML and paint opaque `Background`, `Text`, `SecondaryText`, `Border`, `Accent`, `AccentText`, and `Selection`. Use `Dark` to choose a light or dark syntax palette. Do not hardcode only a dark page, and do not rely on `transparent` or `prefers-color-scheme` as a substitute for the launcher palette. Include a theme color in `cacheKey` so the preview refreshes after a theme change. If the API is missing, fall back to a dark and a light default.
-- For inline command arguments or atomic query blocks, read [QueryHint](#queryhint). Command declarations contain suffix templates; `ChangeQuery` contains a complete instance. Keep legacy text parsing when structure is absent.
-- For query-scoped filters or sort controls, return `QueryResponse.Refinements` and read [references/refinements.md](references/refinements.md).
-- Before assigning refinement or result action hotkeys, read [references/hotkeys.md](references/hotkeys.md). Prefer defaults that avoid Wox window commands, launcher bindings, focused-editor commands, and shortcuts for the plugin's preview type. Check refinements and actions together for duplicates; choose another chord or leave `Hotkey` empty when it conflicts. Do not assume adding Shift makes a built-in chord available.
-- For `plugin.json`, `SettingDefinitions`, `QueryRequirements`, validators, dynamic settings, and feature flags, read `references/plugin_json_schema.md` first.
-- When implementing an SDK or single-file SDK plugin, also register Plugin Tools in `init()` for capabilities other plugins should be able to call. Query results and actions stay for the user; tools expose the same work as structured operations. Read `references/plugin_tools.md` first. Requires Wox >= 2.4.5 (`MinWoxVersion` `"2.4.5"` or newer). Do not declare tools in `plugin.json`.
-- SDK and single-file SDK plugins should support MRU unless the plugin is clearly unsuitable. Declare the `mru` feature with `HashBy` `identityKey`, put restore identity on action `ContextData`, and register `OnMRURestore` / `on_mru_restore` in `init()`. The restored result must use the same `IdentityKey` as the original result. The restore callback must return immediately from memory or local cache. Wox waits 300ms for each start-page MRU restore, then discards that item, logs the timeout, and shows the next MRU item. Do not fetch, scan disk, or call host APIs inside the callback. Skip MRU only for context-dependent, one-shot, diagnostic, or inbox-style plugins, and say why in the implementation notes.
-- Persist user settings through the Public API (`GetSetting` / `SaveSetting` / `SetSetting` / `OnSettingChanged`, or Python `get_setting` / `save_setting` / `set_setting` / `on_setting_changed`). A normal setting write is cloud-synced and follows the user across machines. Use these APIs for preferences, API keys, favorites, and account configuration.
+### 1) Scaffold and initialize
+- Pass `--name` and `--trigger-keywords` to `scripts/scaffold_wox_plugin.py`. `--output-dir` is required for `wasm`, `nodejs`, and `python`.
+- **WASM (Rust)**: scaffold renders `assets/wasm_plugin_template/` (`Cargo.toml`, `src/lib.rs`, `plugin.json`, `.gitignore`). No `make init` step. Declare `Permissions` (`Network`, `Capabilities`, `AllowCustomFilesystem`, `WriteExtensions` — see [sdk_rust_wasm.md](references/sdk_rust_wasm.md#permissions)), optional `Lifecycle`, and static `PluginTools` / `ResultActions`.
+- **Node.js / Python packages**: run `make init` inside the cloned template repo before editing.
+- **Single-file SDK**: omit `--output-dir` so the single file lands in `~/.wox/wox-user/plugins/single-file/Wox.Plugin.<Name>.js` (or `.py`). Do not place companion files or repo copies in that live directory; Wox loads every `.js`/`.py` there and reloads on save (~500ms). Templates are fetched from GitHub `master` with automatic fallback to local `assets/single_file_plugin_templates/`.
+- Read [plugin_json_schema.md](references/plugin_json_schema.md), [settings_patterns.md](references/settings_patterns.md), and the runtime SDK reference before implementing: [sdk_rust_wasm.md](references/sdk_rust_wasm.md), [sdk_nodejs.md](references/sdk_nodejs.md), or [sdk_python.md](references/sdk_python.md).
 
-### Cache stays out of the settings API
+### 2) Design the plugin logo and icons
+- Use [plugin_logo_design.md](references/plugin_logo_design.md) for the plugin identity logo (iOS-like rounded square with transparent corners via `scripts/round_plugin_logo.py`). Replace scaffold placeholder logos.
+- Before adding or revising actions, read [icons.md](references/icons.md). Review every action visible together, including form, restored, updated and cross-plugin actions. Choose a distinct glyph for each different target. A translation plugin uses plain Copy for the translation and Copy Original (back arrow) for the source. Copy Path and Copy Name use `/` and `T`.
+- Use the [bundled verbs](references/icons.md#bundled-action-verbs) first. Run `python3 scripts/search_iconify.py action copy copy-original paste popup update --format rust` offline, or choose `js`, `ts`, `py` or `raw`. Execute uses the lightning glyph. Keep the leading verb monochrome. Wox adds the consumer logo at the right of cross-plugin actions.
+- Match custom actions to the 24-unit grid, 1.8-unit rounded stroke and `var(--wox-theme-icon-color)`. Wox centers the 20-unit glyph in a 22-unit slot at default density. Leave scaling and padding to Wox.
+- Single-file SDK plugins must inline SVG/base64 data rather than using relative paths.
 
-Anything the plugin can rebuild is cache: fetched JSON, subject or entity snapshots, search indexes, downloaded files, and thumbnails. Write that data under the plugin cache folder. Do not pass it to `SaveSetting`, `SetSetting`, `save_setting`, or `set_setting`.
-
-Plugin settings are cloud-synced. Each settings write becomes a sync record and is copied to the user's other devices, including a hidden key that is absent from `SettingDefinitions`. A cache blob stored this way is uploaded on every refresh and fills sync history. `IsPlatformSpecific` still syncs; it only keeps a separate value per operating system. `IsLocal` / `is_local` is for a small machine-local preference that must remain in the settings store, such as a window position. It is not a place for cache.
-
-- Call `GetCacheFolder(ctx)` / `get_cache_folder(ctx)` once in `init()`, keep the path, and write cache files under it.
-- If the API returns an empty path, report the failure or disable caching; never fall back to a user-data or working-directory cache. Pass the resolved path explicitly to background processes or tasks that need it.
-- The folder is `~/.wox/cache/plugins/<plugin-id>/`. Wox creates it and deletes it when the plugin is uninstalled.
-- Do not invent a `cache/`, `tmp/`, `downloads/`, or `data/` directory beside the plugin file, under user data, or under a hardcoded name.
-- When authoring `SettingDefinitions`, always decide whether each setting is platform-specific before shipping it. Wox cloud sync replicates normal plugin settings across devices, so local paths, executable paths, shell commands, hotkeys, system integrations, browser profiles, and application paths should usually set `IsPlatformSpecific: true`. Account IDs, API keys, remote service hosts, and cross-platform user preferences should usually keep `IsPlatformSpecific: false`.
-- Use `DisabledInPlatforms` only to disable a setting on selected platforms. It does not isolate stored values; use `IsPlatformSpecific` when the value must differ per platform after cloud sync.
-- When a plugin cannot run a query without required settings such as access keys, declare those requirements in metadata `QueryRequirements` instead of returning ad hoc setup results from `query()`.
-- Query refinements (type filters, sort modes, and similar query-scoped chips) belong on `QueryResponse.Refinements`, not in command syntax. When assigning a refinement `Hotkey`, use the platform primary modifier: `cmd+<key>` on macOS and `ctrl+<key>` on Windows/Linux. Detect the OS at runtime and emit the matching string; omit the binding if no suitable chord is available.
-- For ready-to-copy patterns such as validated textbox/select fields, editable tables, AI model selectors, and dynamic preview settings, read `references/settings_patterns.md`.
-- For Python settings APIs, note that helper builders are limited; advanced settings are often created by constructing `PluginSettingDefinitionItem` and value objects directly.
-
-### 2) Design the plugin logo and author other icons
-
-- When creating a plugin or designing its logo, use the Icon Design workflow adapted in [references/plugin_logo_design.md](references/plugin_logo_design.md). This generator and its rounded-square mask are for the plugin's identity logo in metadata, not for result, action, setting, or other functional icons. Create a distinctive iOS-like rounded-square logo with transparent corners. Respect an existing or user-supplied logo when the user wants to keep it.
-- Read [references/icons.md](references/icons.md) before choosing result, action, or other functional icons. Prefer SVG for these icons; use other supported formats when appropriate to the content or explicitly requested. Result icons may be colorful; Action Panel leading icons must be monochrome and theme-adaptive.
-- Scaffold icons are placeholders; replace the plugin identity placeholder with the designed logo. Keep or replace other scaffold icons with suitable SVGs.
-- Prefer a bundled monochrome verb from `assets/iconify/action/` (copy, open, execute/lightning, delete, edit, paste, add, search, settings). These SVGs already use `var(--wox-theme-icon-color)` so the Action Panel can tint them to the row label.
-- Do not use emoji, brand logos, the plugin logo, or mixed-color result art as the leading action icon. The panel only tints SVGs that contain the theme variable; anything else stays authored and looks inconsistent next to system actions.
-- Execute actions use the lightning verb (`action/execute.svg`), not a gear or play triangle. Settings actions use the gear.
-- For a new action metaphor, fetch a monochrome Iconify outline with `scripts/search_iconify.py` (it rewrites `currentColor` to the theme variable by default). Use `--no-wox-theme` only for colorful **result** icons.
-- Single-file SDK plugins cannot use relative image paths. Inline action SVGs and prefer inline SVGs for results; emoji/URL/base64 are also available for result identity. Embed a generated plugin logo in metadata as described in `references/plugin_logo_design.md`.
-
-### 3) Package and submit plugin
-
-- For SDK plugins cloned from templates, run `make package` inside the template repo.
-- Single-file SDK plugins embed JSON metadata in the file header. Keep `MinWoxVersion` as `"2.4.2"`.
-- **Publish a single-file SDK plugin** on a public GitHub gist. That is the simplest store host. Reference: https://gist.github.com/qianlifeng/04a9609de66eaa582a473f5852450ede
-  1. Create one public gist file named `Wox.Plugin.<Name>.js` or `Wox.Plugin.<Name>.py`. The store `DownloadUrl` path must end with `.js` or `.py` (a gist URL without that suffix will not install). Example: `gh gist create --public --desc "Wox.Plugin.YouTube" Wox.Plugin.YouTube.js`
-  2. A screenshot of the plugin running in Wox is required. If the user has not provided one, stop and ask for it; do not continue the store submission without it. Use a cropped Wox launcher screenshot that shows the query and the plugin's real results, like https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.ColorPicker/main/images/screenshot1.png. Do not submit an icon, a README image, source code, or a full-desktop capture. Upload the screenshot and icon to GitHub (drag them onto the gist page or a gist comment). Copy the resulting `https://gist.github.com/user-attachments/assets/<id>` URLs, for example `https://gist.github.com/user-attachments/assets/7502acdc-1ea5-4ef6-a3fb-31875353dabe`.
-  3. Then follow `wox-plugin-submit2store`: clone Wox and add a `store-plugin.json` entry. `Website` is the gist HTML URL, `DownloadUrl` is the gist raw URL including the filename (`https://gist.githubusercontent.com/<user>/<gist-id>/raw/Wox.Plugin.<Name>.js`), `IconUrl` and `ScreenshotUrls` are the user-attachments URLs. Runtime is `nodejs` or `python`. Do not ship a `.wox` for this plugin type.
-- For packaged SDK plugins, use `wox-plugin-submit2store` with a GitHub repository and `.wox` release. Ask the user before submitting to the store. The store entry still requires at least one public screenshot; do not submit while `ScreenshotUrls` is missing or empty.
-
-## Simulated tail tags
-
-Prefer a native `text` tail whenever the label is only text. Wox draws compact rounded rectangles and owns theme, selected-row colors, font rendering, and density scaling. Use at most three tails on one result; additional facts belong in the subtitle, copied text, or a preview.
-
-Use an SVG `image` tail only when an icon and label must share one tag. Match the current native text-tail geometry; do not reuse the old pill shape or outlined capsule examples. At normal density, the logical dimensions are:
-
-| Property | Value |
-| --- | --- |
-| Height | 22 |
-| Corner radius | 4 (`rx="4"`), not half the height |
-| Side inset | 7 on each side; text-only width is measured text width plus 14 |
-| Font | 11, regular weight |
-| Border | None; omit `stroke` |
-| Default | Row foreground text; background uses the same RGB at alpha 13/255, or 24/255 when selected |
-| Success | Fill `#027A48`, label `#FFFFFF` |
-| Danger | Fill `#B42318`, label `#FFFFFF` |
-| Warning | Fill `#B54708`, label `#FFFFFF` |
-
-Use native `TextCategory` / `text_category` for semantic text tails. Status fills remain solid; ordinary metadata has a subtle background. Do not make every secondary fact a status badge just to add color.
-
-For an icon-and-label SVG, width is `7 + icon width + gap + measured label width + 7`. Set `ImageWidth` to that width and `ImageHeight` to 22, or the launcher defaults to a 20px image slot. For example, a 90-unit tag starts with `<svg viewBox="0 0 90 22" ...><rect width="90" height="22" rx="4" fill="#027A48"/>...`, with no stroke. Keep the image-tail corners consistent with adjacent native tags.
-
-Image tails keep their authored colors; Wox does not automatically apply text-tail selection or theme styling to them. For neutral metadata, prefer native text instead of hardcoding white text on a transparent SVG. If a custom image is necessary, use `GetThemeColors` / `get_theme_colors` to choose readable light/dark colors and include those colors in its cache key. Avoid claiming an SVG matches selected-row styling when the plugin has no selection state.
-
-Draw side-by-side icon labels as filled glyph paths inside the SVG. The SVG rasterizer does not draw general `<text>`. One `<text text-anchor="middle">` whose `x` is the viewBox center is extracted and painted centered on the whole image; it is unsuitable for a label beside an icon because that shifts the intended spacing.
-
-## QueryHint
-
-`QueryHint` is optional semantic background guidance for `input` queries. It can
-carry actual argument values, but must never turn continuous input into a mandatory
-form. Preserve normal caret movement, cross-element selection, deletion, clipboard,
-undo and IME behavior. Tab is optional. When editing invalidates a semantic boundary,
-keep the user's text and discard unreliable metadata rather than blocking input.
-
-- Declare suffix elements in `Commands[].QueryHint`; `Aliases` use the same trigger.
-  Wox inserts the matched command prefix with reserved ID `command`. Static metadata
-  and `RegisterQueryCommands` / `register_query_commands` use the same model.
-- `ChangeQuery` always requires `QueryType` and complete `QueryText` for input,
-  or complete `QuerySelection` for selection. `QueryHint` is optional visual
-  enhancement, never a replacement for query content. An input hint must describe
-  exactly the supplied text, including trigger keyword, command, separators and values.
-  An invalid or mismatching hint is ignored; the supplied `QueryText` is used unchanged. Explicit `QueryText: ""` remains valid for clearing.
-  Python uses `ChangeQueryParam(query_type=QueryType.INPUT, query_text="set volume 50",
-  query_hint=QueryHint(elements=[...]))`; `QueryHint` and `QueryElement` are SDK exports.
-- Elements have nonempty, unique `Id` values. `text` uses `Text` (including explicit
-  separators); `argument` uses `Value`, optional `Placeholder` and `Required`;
-  `block` uses atomic `Value`. A highlighted argument remains freely editable.
-- Placeholders support `i18n:` and never enter the query value or clipboard.
-  `Required` is descriptive: validate empty values and business constraints before
-  offering or executing actions. Querying itself must not perform the action.
-- Read values by ID from `query.QueryHint.Elements` (Node.js) or
-  `query.query_hint.elements` (Python). Keep legacy `Search` / `search` parsing when
-  the hint is absent; an empty argument is not an absent hint. Wox supplies a lossy
-  plain-text projection in existing query fields; do not reconstruct boundaries from it.
-- Complete commands preview hints; space or Tab activates the template. Whole-command
-  paste into ordinary text is not parsed into arguments. Reopening selects the entire
-  query for replacement; undo and history preserve hints when possible.
-- Keep the list flat; no nested elements, dropdowns, custom rendering or inline markup.
-  Hints never carry plugin identity or create a scope. Routing uses the normal query
-  text and explicit `QueryScope`; complete instances must include the trigger keyword
-  when needed (for example `gh issues `). If both text and a hint are passed to `ChangeQuery`,
-  the explicit query text remains authoritative; the hint must match it.
-- Use SDK or single-file SDK APIs. Verify the first supporting Wox/SDK release before setting
-  distribution requirements; the single-file runtime version floor alone is insufficient.
-- Validate blank/valid/invalid arguments, multiple arguments, whole-query replacement
-  after reopen, undo and the legacy path. Set Volume is the first built-in example.
-
-Example command suffix (Wox adds the command text):
-
-```json
-{
-  "Command": "set-volume",
-  "Aliases": ["set volume", "volume"],
-  "QueryHint": {
-    "Elements": [
-      { "Id": "volume", "Kind": "argument", "Placeholder": "Volume (0–100)", "Required": true }
-    ]
-  }
-}
-```
-
-## Runtime Requirements
-
-Wox enforces the same interpreter floors for SDK plugins and single-file SDK plugins. Store install fails, and queries show a setup result, when the machine is below these versions:
-
-- **Python**: 3.10 or later
-- **Node.js**: 20 or later
-
-Do not target older interpreters. Single-file SDK plugins run inside Wox's existing Python/Node runtime host and require **Wox 2.4.2 or later** (`MinWoxVersion`: `"2.4.2"`).
+### 3) Build, install locally, and submit
+- Verify the complete Action Panel in light and dark themes, with both normal and selected rows. Check duplicate glyphs, small internal marks and adjacent system actions. Keep shortcuts, action order and default behavior stable during a visual update.
+- **WASM (Rust)**: build with `cargo build --release --target wasm32-wasip1`, stage `dist/plugin.wasm` (from `target/wasm32-wasip1/release/<crate_name_underscored>.wasm`) and `dist/plugin.json` (plus any assets/`lang/`), then package & install via `scripts/install_wox_plugin.py --dir ./dist --output ./my-plugin.wox`.
+- **Node.js / Python packages**: run `make package` (or `scripts/install_wox_plugin.py --dir ./dist --output ./my-plugin.wox` on Windows), then install via `scripts/install_wox_plugin.py ./my-plugin.wox`.
+- `scripts/install_wox_plugin.py` discovers the active local HTTP API (`~/.wox/wox.control.port` / `wox.control.token`) for direct install, falling back to interactive `wox://install?path=...` over the running instance's IPC (never invoke raw OS `open wox://install?...` against a dev build). If `autoInstallHint` is printed in `--json`, mention once per session that enabling **Settings → General → Developer → Local HTTP API** enables automatic installs. For permission reviews, open plugins one at a time.
+- **Never** manually copy packaged plugins into `~/.wox/wox-user/plugins/<id>@<version>/`.
+- **Single-file SDK**: saving in `~/.wox/wox-user/plugins/single-file/` reloads automatically.
+- **Store submission**: only after local validation, ask the user before submitting. A public screenshot of the plugin running in Wox is required (`ScreenshotUrls` must not be empty). Follow `wox-plugin-submit2store` for gist/repo hosting, duplicate checks, metadata, and the PR workflow.
 
 ## Resources
 
-- scripts: `scripts/scaffold_wox_plugin.py`, `scripts/detect_local_runtime.py`, `scripts/search_iconify.py`, `scripts/round_plugin_logo.py`
-- references: `references/plugin_overview.md`, `references/scaffold_nodejs.md`, `references/scaffold_python.md`, `references/sdk_nodejs.md`, `references/sdk_python.md`, `references/plugin_json_schema.md`, `references/settings_patterns.md`, `references/plugin_i18n.md`, `references/plugin_logo_design.md`, `references/icons.md`, `references/refinements.md`, `references/hotkeys.md`, `references/plugin_tools.md`
-- assets: `assets/single_file_plugin_templates/`, `assets/iconify/action/`
+- **scripts**: `scripts/detect_local_runtime.py`, `scripts/scaffold_wox_plugin.py`, `scripts/install_wox_plugin.py`, `scripts/search_iconify.py`, `scripts/round_plugin_logo.py`
+- **references**: `references/runtime_capabilities.md`, `references/plugin_overview.md`, `references/sdk_rust_wasm.md`, `references/scaffold_nodejs.md`, `references/scaffold_python.md`, `references/sdk_nodejs.md`, `references/sdk_python.md`, `references/plugin_json_schema.md`, `references/settings_patterns.md`, `references/plugin_i18n.md`, `references/plugin_logo_design.md`, `references/icons.md`, `references/tails.md`, `references/query_hint.md`, `references/query_lifecycle.md`, `references/html_preview_updates.md`, `references/homepage_widgets.md`, `references/refinements.md`, `references/hotkeys.md`, `references/result_actions.md`, `references/plugin_tools.md`
+- **assets**: `assets/wasm_plugin_template/`, `assets/iconify/action/`

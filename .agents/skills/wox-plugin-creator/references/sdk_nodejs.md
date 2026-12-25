@@ -19,9 +19,20 @@ interface Plugin {
 
 Return `QueryResponse` when `plugin.json` declares `MinWoxVersion` >= `2.0.4`.
 Use `QueryResponse.Layout.ResultPreviewWidthRatio` and
-`QueryResponse.Layout.GridLayout` for query-scoped layout. The older
-`resultPreviewWidthRatio` and `gridLayout` metadata features are deprecated
-because they can only describe static plugin or command defaults.
+`QueryResponse.Layout.GridLayout` for query-scoped layout.
+
+### Empty results
+
+For an empty single-plugin query, return a passive empty state when a brief explanation helps. Omit it for the default no-match message. The title is required and the secondary hint is optional. Both support plugin-local translations.
+
+```typescript
+import type { QueryResponse } from "@wox-launcher/wox-plugin"
+
+const response: QueryResponse = {
+  Results: [],
+  EmptyState: { Title: "i18n:no_bookmarks", SubTitle: "i18n:add_bookmark_hint" }
+}
+```
 
 ### PluginInitParams
 
@@ -55,15 +66,15 @@ Return refinements on `QueryResponse.Refinements`. Read selected values from `qu
 interface QueryRefinement {
   Id: string;
   Title: string;
-  Type: "singleSelect" | "multiSelect" | "toggle" | "sort";
+  Type: "singleSelect" | "multiSelect" | "toggle";
   Options: QueryRefinementOption[];
   DefaultValue?: string[];
-  Hotkey: string; // cmd+t on macOS, ctrl+t on Windows/Linux
+  Hotkey: string; // e.g. cmd+shift+t on macOS, ctrl+shift+t on Windows/Linux
   Persist?: boolean;
 }
 ```
 
-When assigned, `Hotkey` must be a real platform chord: `cmd+<key>` on macOS and `ctrl+<key>` on Windows/Linux. Detect `process.platform === "darwin"` and emit the matching string. Do not write a literal `ctrl/cmd+t` token. Check [built-in hotkeys and collisions](hotkeys.md) before choosing a refinement binding; an empty string leaves it unbound.
+Every refinement requires a non-empty `Hotkey`. Prefer `Primary+Shift+<key>` and use `process.platform === "darwin"` to choose `cmd` on macOS or `ctrl` on Windows and Linux. Check for conflicts before choosing a chord. [Built-in hotkeys and collisions](hotkeys.md)
 
 ### Result
 
@@ -73,7 +84,8 @@ interface Result {
   SubTitle?: string; // Supports "i18n:key" prefix
   Icon: WoxImage;
   IdentityKey?: string; // Durable results only. Unique to this result, stable when title or query changes. Omit on a temporary prompt, empty or error state, or one-time status.
-  Actions: ResultAction[];
+  Actions?: ResultAction[];
+  Payloads?: QueryResultPayload[];
   Score?: number; // 0-100, optional
   ContextData?: any; // Data passed to actions
 }
@@ -85,6 +97,7 @@ interface Result {
 interface ResultAction {
   Id?: string; // Omit for a host-generated unique ID, or assign a unique ID per action and query.
   Name: string;
+  Icon?: WoxImage;
   IsDefault?: boolean;
   Hotkey?: string;
   Action: (ctx: Context, actionContext: ActionContext) => Promise<void>;
@@ -103,7 +116,7 @@ interface WoxImage {
 }
 ```
 
-Action icons should be `{ ImageType: "svg", ImageData: "<svg ... var(--wox-theme-icon-color) ...>" }`, not emoji. See `references/icons.md`.
+Generate the [bundled verbs](icons.md#use-the-assets-offline) for these examples with `python3 scripts/search_iconify.py action copy --format ts` and put the constants in `icons.ts`. For a single-file plugin use `--format js` and inline the constants. Use the same SVGs for native and cross-plugin actions.
 
 ## Public API Methods
 
@@ -114,7 +127,8 @@ The `ctx` object is required for all API calls.
 - `ChangeQuery(ctx, query: ChangeQueryParam)`: Update the search bar text or provide a complete `QueryHint`.
 - `HideApp(ctx)`: Hide the Wox window.
 - `ShowApp(ctx)`: Show the Wox window.
-- `ShowToastMsg(ctx, option)`: Show an independent global Toast; no plugin query context is required. Legacy `Notify(ctx, message)` is deprecated and also shows a Toast.
+- Use `PushAttention(ctx, request)` for persistent notifications. When the source confirms a read, call `MarkAttentionRead(ctx, option)` with the same plugin-scoped `key`. Missing and already read items return `success = true`.
+- `ShowToastMsg(ctx, option)`: Show an independent global Toast; no plugin query context is required.
 - `ShowToolbarMsg(ctx, msg)`: Show status in the active plugin context with no automatic timeout. Call `ClearToolbarMsg(ctx, id)` when it is no longer needed, or Wox clears it when the plugin context is left. Updating a message does not close it. For a selected global result, publish from `OnEnterPluginQuery` using its context. See the skill's Toolbar status section.
 - `Log(ctx, level, msg)`: Write to plugin logs. Levels: `"Info"`, `"Error"`, `"Debug"`, `"Warning"`.
 - `Copy(ctx, params: CopyParams)`: Copy text or image to clipboard.
@@ -146,14 +160,57 @@ Prefer these APIs for user settings. A normal write syncs across machines throug
 - `SaveSetting(ctx, key, value, isPlatformSpecific)`: Save a setting. Normal plugin settings are eligible for cloud sync, so pass `true` for platform-only values such as local paths, executable paths, shell commands, hotkeys, browser profiles, application paths, and system integrations.
 - `OnSettingChanged(ctx, callback)`: Subscribe to setting changes.
 - `OnGetDynamicSetting(ctx, callback)`: Provide runtime-generated setting definitions for `dynamic` settings.
-- `OnMRURestore(ctx, callback)`: Rebuild a start-page result from stored `MRUData`. Declare the `mru` feature first. Return `null` when the item is stale. Put restore identity on action `ContextData` when building results. Return immediately from memory or local cache. Wox waits 300ms, then discards that start-page restore and shows the next MRU item. Do not fetch or call host APIs inside the callback.
+- `restoreQueryResult(ctx, request)` *(optional method on `Plugin`)*: Reconstruct a restorable result outside its original query (`request` contains `IdentityKey`, `Data`, `Title`, `SubTitle`, `Icon`, `Env`). Return `null` when the item permanently no longer exists so Wox removes it from Homepage, or throw an error on transient failure so Wox preserves the offline snapshot.
 
 ### UI Updates
 
 - `UpdateResult(ctx, result: UpdatableResult)`: Update one visible result in place. Keep the same `Id`. See `SKILL.md`.
-- `PushResults(ctx, query, results)`: Append results to the current list.
+- `PushResults(ctx, query, results)`: Append results for the original query. The return value tells you whether Wox accepted the batch. See [query lifetimes and cancellation](query_lifecycle.md).
 - `RefreshQuery(ctx, param)`: Re-run the current query. Use only when rows must be added or removed. See `SKILL.md`.
-- `GetUpdatableResult(ctx, resultId)`: Get current state of a result.
+- `GetUpdatableResult(ctx, resultId)`: Get your plugin’s editable row, including its payloads and native actions.
+
+### Cross-plugin result actions
+
+A producer can return this bookmark from `query` and `restoreQueryResult`. The same row can carry native `Actions` alongside its public payloads.
+
+```typescript
+import type { Result } from "@wox-launcher/wox-plugin"
+
+export function bookmark(title: string, url: string): Result {
+  return {
+    Title: title,
+    Icon: { ImageType: "emoji", ImageData: "🔖" },
+    IdentityKey: url,
+    Payloads: [{ Type: "url", URL: url, Title: title }]
+  }
+}
+```
+
+In a separate consumer plugin, call `await registerLinkAction(ctx, params.API)` during `init`. Define `copy_link_with_title` in the consumer’s translations. The callback below copies the full URL and title when the user chooses the action.
+
+```typescript
+import type { Context, PublicAPI } from "@wox-launcher/wox-plugin"
+import { ACTION_COPY_SVG } from "./icons"
+
+export async function registerLinkAction(ctx: Context, api: PublicAPI) {
+  const result = await api.RegisterResultAction(ctx, {
+    Action: {
+      Id: "copy_link_with_title",
+      Name: "i18n:copy_link_with_title",
+      Icon: { ImageType: "svg", ImageData: ACTION_COPY_SVG },
+      Matcher: { Types: ["url"], URLSchemes: ["https"] }
+    },
+    Handler: async (actionCtx, { Payload, Source }) => {
+      if (Payload.URL) {
+        await api.Copy(actionCtx, { type: "text", text: [Payload.Title || Source.Title, Payload.URL].join("\n") })
+      }
+    }
+  })
+  if (!result.Success) throw new Error(result.ErrMsg)
+}
+```
+
+For a form, set `Action.Type` to `"form"`, put the field definitions in `Action.Form`, and read `Values` in `OnSubmit`. To withdraw either kind, call `await api.UnregisterResultAction(ctx, { Id: "copy_link_with_title" })`. In single-file CommonJS plugins, use plain JavaScript functions and the host-supplied `params.API`. [Matching, ownership and lifecycle](result_actions.md)
 
 ### Plugin Tools
 
@@ -233,17 +290,24 @@ Metadata example:
 
 ```typescript
 import { Plugin, Query, Result, WoxImage } from "@wox-launcher/wox-plugin";
+import { ACTION_COPY_SVG } from "./icons";
 
 class MyPlugin implements Plugin {
   private api: any;
 
   async init(ctx, params) {
     this.api = params.API;
-    await this.api.OnMRURestore(ctx, async (_ctx, mruData) => {
-      const id = mruData.ContextData?.id;
-      if (!id) return null;
-      return { Title: id, IdentityKey: id, Actions: [{ Name: "Open", ContextData: { id }, Action: async () => {} }] };
-    });
+  }
+
+  async restoreQueryResult(ctx, request) {
+    const id = request.Data?.id || request.IdentityKey;
+    if (!id) return null;
+    return {
+      Title: id,
+      IdentityKey: id,
+      Restore: { Data: { id } },
+      Actions: [{ Name: "Copy", Icon: { ImageType: "svg", ImageData: ACTION_COPY_SVG }, Action: async () => {} }],
+    };
   }
 
   async query(ctx, query) {
@@ -254,8 +318,10 @@ class MyPlugin implements Plugin {
     return [
       {
         Title: greeting,
+        IdentityKey: `greet:${query.Search}`,
         Icon: { ImageType: "emoji", ImageData: "👋" },
-        Actions: [{ Name: "Copy", Action: async () => {} }],
+        Restore: { Data: { id: query.Search } },
+        Actions: [{ Name: "Copy", Icon: { ImageType: "svg", ImageData: ACTION_COPY_SVG }, Action: async () => {} }],
       },
     ];
   }
@@ -291,7 +357,7 @@ For dynamic updates to an existing inline HTML page, prefer script-mode updates 
 
 ## Structured query arguments and blocks
 
-See [QueryHint](../SKILL.md#queryhint) for `Commands[].Aliases`, suffix
+See [QueryHint](query_hint.md) for `Commands[].Aliases`, suffix
 templates in `Commands[].QueryHint`, complete `ChangeQuery` instances, and
 SDK usage. `QueryHint` remains optional for `input` queries; do not
 embed markup in `QueryText` or infer argument boundaries from pasted text.
