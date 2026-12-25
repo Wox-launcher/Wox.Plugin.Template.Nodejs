@@ -34,6 +34,8 @@ test("query", async () => {
   expect(response.Results[0].Restore).toEqual({ Data: { search: "" } })
   const action = response.Results[0].Actions?.[0]
   if (!action || action.Type === "form") throw new Error("Expected an execute action")
+  expect(action.Icon?.ImageType).toBe("svg")
+  expect(action.Icon?.ImageData).toContain("var(--wox-theme-icon-color)")
   await action.Action(ctx, { ResultId: "1", ResultActionId: "1", ContextData: action.ContextData ?? {} })
   expect(notify).toHaveBeenCalledWith(ctx, "You searched for: ")
 })
@@ -66,6 +68,8 @@ test("restoreQueryResult", async () => {
   expect(restored?.Restore).toEqual({ Data: { search: "wox" } })
   const action = restored?.Actions?.[0]
   if (!action || action.Type === "form") throw new Error("Expected an execute action")
+  expect(action.Icon?.ImageType).toBe("svg")
+  expect(action.Icon?.ImageData).toContain("var(--wox-theme-icon-color)")
   await action.Action(ctx, { ResultId: "2", ResultActionId: "1", ContextData: action.ContextData ?? {} })
   expect(notify).toHaveBeenCalledWith(ctx, "You searched for: wox")
 })
